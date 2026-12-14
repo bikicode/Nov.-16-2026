@@ -10,6 +10,20 @@ used on most Hach strip charts and in the US EPA drinking-water limit
 (10 mg/L NO3-N). The nitrate-ion equivalent (mg/L NO3-, ×4.427) is shown
 alongside. Make your calibration standards up in NO3-N.
 
+## Web version (no install)
+
+`docs/index.html` is the whole app in one file. It runs in the phone's
+browser and has the same features: timer, camera with the card outline,
+tapping the corners and pad, color correction, calibration curves, the log
+with GPS, CSV/ZIP export and a printable card.
+
+1. Put it in a GitHub repository as `index.html` (or keep it in `docs/`).
+2. Turn on **Settings → Pages → Deploy from a branch** (choose `/docs` or `/root`).
+3. Open the `https://<user>.github.io/<repo>/` link on your phone and use
+   **Add to Home Screen**.
+
+Data stays in that phone's browser. Use **Backup & restore** to keep a copy.
+
 ## How it works
 
 1. **Home**: pick *Nitrate*, set the development time (default 60 s, `+`/`−`),

@@ -1,0 +1,1213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nitrate">
+<title>Nitrate Strip Reader</title>
+<!--
+  Nitrate Strip Reader: single-file web app.
+
+  Put this file in a GitHub repository as index.html and turn on GitHub Pages
+  (Settings > Pages > Deploy from a branch). Open the https:// link on your
+  phone. Camera and GPS only work over https (GitHub Pages is https).
+
+  Everything (curves, readings, photos) is stored in the phone's browser
+  (IndexedDB). Nothing is uploaded anywhere. Use "Backup" to keep a copy.
+
+  The color math is explained in comments in the "COLOR MATH" section below.
+-->
+<style>
+:root {
+  --bg: #f6f7f7; --surface: #ffffff; --text: #16211f; --muted: #5b6866;
+  --line: #dde3e2; --accent: #0f766e; --accent-ink: #ffffff; --accent-soft: #d7efec;
+  --warn: #a15c00; --warn-bg: #fff4e0; --danger: #b42318; --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1514; --surface: #18211f; --text: #e6eeec; --muted: #9aaaa7;
+    --line: #2a3634; --accent: #2bb3a5; --accent-ink: #062320; --accent-soft: #163a36;
+    --warn: #f5b354; --warn-bg: #33270f; --danger: #ff7b6e;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--accent); color: var(--accent-ink); }
+header h1 { font-size: 18px; margin: 0; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header button { background: none; border: 0; color: inherit; font-size: 28px; line-height: 1; padding: 4px 10px; cursor: pointer; }
+main { max-width: 640px; margin: 0 auto; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+h2 { font-size: 17px; margin: 20px 0 8px; }
+p { margin: 8px 0; }
+.muted { color: var(--muted); font-size: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin: 12px 0; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row > .grow { flex: 1; min-width: 0; }
+button, .btn { font: inherit; border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--text); padding: 10px 14px; cursor: pointer; display: inline-flex; align-items: center;
+  justify-content: center; gap: 8px; text-align: center; }
+button:disabled { opacity: .45; cursor: default; }
+.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.big { width: 100%; min-height: 56px; font-size: 19px; margin: 8px 0; }
+.wide { width: 100%; margin: 6px 0; }
+.round { width: 44px; height: 44px; padding: 0; font-size: 22px; }
+.danger { color: var(--danger); }
+select, input[type=text], input[type=number], textarea {
+  font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); }
+label.field { display: block; margin: 10px 0; }
+label.field > span { display: block; font-size: 14px; color: var(--muted); margin-bottom: 4px; }
+.list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin: 12px 0; overflow: hidden; }
+.item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); cursor: pointer; width: 100%;
+  background: none; border-left: 0; border-right: 0; border-bottom: 0; border-radius: 0; text-align: left; justify-content: flex-start; }
+.item:first-child { border-top: 0; }
+.item .grow { flex: 1; min-width: 0; }
+.item .sub { font-size: 13px; color: var(--muted); }
+.chev { color: var(--muted); font-size: 20px; }
+.swatch { width: 40px; height: 40px; border-radius: 8px; border: 1px solid rgba(0,0,0,.15); flex: none; }
+.warn { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
+.steps { padding-left: 20px; margin: 8px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.result-num { font-size: 44px; font-weight: 700; line-height: 1.1; }
+.levels { display: flex; gap: 6px; margin: 8px 0; }
+.levels > div { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+.levels .swatch { width: 100%; height: 32px; }
+dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; margin: 8px 0; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; }
+/* timer */
+.timer { display: grid; place-items: center; margin: 24px auto; width: 220px; height: 220px; position: relative; }
+.timer svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.timer .secs { font-size: 64px; font-weight: 700; }
+/* camera */
+.cam { position: relative; width: 100%; height: min(68vh, 560px); background: #000; border-radius: var(--radius); overflow: hidden; }
+.cam video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam canvas, .viewer canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.shutter { width: 76px; height: 76px; border-radius: 50%; border: 5px solid var(--accent); background: var(--surface);
+  margin: 12px auto; display: flex; padding: 0; font-size: 28px; }
+/* selection viewer */
+.viewer { position: relative; width: 100%; height: min(62vh, 560px); background: #111; border-radius: var(--radius); overflow: hidden; touch-action: none; }
+.zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.zoom button { width: 40px; height: 40px; padding: 0; background: rgba(255,255,255,.9); color: #111; border: 0; font-size: 20px; }
+.prompt { background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; text-align: center; font-weight: 500; min-height: calc(4.35em + 20px); display: flex; align-items: center; justify-content: center; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+dialog { border: 0; border-radius: 18px; padding: 18px; max-width: min(92vw, 440px); width: 100%;
+  background: var(--surface); color: var(--text); }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+dialog h3 { margin: 0 0 10px; font-size: 18px; }
+dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.card-preview svg { width: 100%; height: auto; display: block; border-radius: 6px; }
+img.photo { width: 100%; border-radius: var(--radius); display: block; }
+#print-area { display: none; }
+@media print {
+  @page { margin: 10mm; }
+  body { background: #fff; }
+  header, main, dialog { display: none !important; }
+  #print-area { display: block; color: #000; }
+  #print-area svg { display: block; margin: 0 0 6mm; }
+}
+</style>
+</head>
+<body>
+<header>
+  <button id="back" aria-label="Back" hidden>‹</button>
+  <h1 id="title">Nitrate Strip Reader</h1>
+</header>
+<main id="app"></main>
+<div id="print-area"></div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+   CARD LAYOUT (same as assets/card_layout.json in the Flutter project)
+   Units: millimetres, origin at the card's top-left corner.
+   ========================================================================= */
+const LAYOUT = {"version":1,"width":100,"height":70,"fiducialSize":5,"fiducials":[[6,6],[94,6],[94,64],[6,64]],"patches":[{"id":"G1","name":"gray 243","kind":"gray","x":12,"y":12,"w":11,"h":9,"srgb":[243,243,243]},{"id":"G2","name":"gray 200","kind":"gray","x":25,"y":12,"w":11,"h":9,"srgb":[200,200,200]},{"id":"G3","name":"gray 160","kind":"gray","x":38,"y":12,"w":11,"h":9,"srgb":[160,160,160]},{"id":"G4","name":"gray 120","kind":"gray","x":51,"y":12,"w":11,"h":9,"srgb":[120,120,120]},{"id":"G5","name":"gray 80","kind":"gray","x":64,"y":12,"w":11,"h":9,"srgb":[80,80,80]},{"id":"G6","name":"gray 40","kind":"gray","x":77,"y":12,"w":11,"h":9,"srgb":[40,40,40]},{"id":"P1","name":"pink 1","kind":"pink","x":12,"y":23,"w":11,"h":9,"srgb":[247,238,240]},{"id":"P2","name":"pink 2","kind":"pink","x":25,"y":23,"w":11,"h":9,"srgb":[242,211,222]},{"id":"P3","name":"pink 3","kind":"pink","x":38,"y":23,"w":11,"h":9,"srgb":[233,174,202]},{"id":"P4","name":"pink 4","kind":"pink","x":51,"y":23,"w":11,"h":9,"srgb":[220,134,178]},{"id":"P5","name":"pink 5","kind":"pink","x":64,"y":23,"w":11,"h":9,"srgb":[201,94,152]},{"id":"P6","name":"pink 6","kind":"pink","x":77,"y":23,"w":11,"h":9,"srgb":[169,63,124]},{"id":"C1","name":"red","kind":"anchor","x":12,"y":34,"w":11,"h":9,"srgb":[200,53,46]},{"id":"C2","name":"orange","kind":"anchor","x":25,"y":34,"w":11,"h":9,"srgb":[229,134,42]},{"id":"C3","name":"yellow","kind":"anchor","x":38,"y":34,"w":11,"h":9,"srgb":[235,203,58]},{"id":"C4","name":"green","kind":"anchor","x":51,"y":34,"w":11,"h":9,"srgb":[62,147,72]},{"id":"C5","name":"cyan","kind":"anchor","x":64,"y":34,"w":11,"h":9,"srgb":[43,159,199]},{"id":"C6","name":"blue","kind":"anchor","x":77,"y":34,"w":11,"h":9,"srgb":[51,73,154]}],"stripSlot":{"x":10,"y":47,"w":80,"h":11},"padRadiusMm":1.5};
+
+/* Nitrate-N vs nitrate ion: 62.004 g/mol (NO3-) / 14.007 g/mol (N) = 4.427 */
+const NO3_PER_NO3N = 4.427;
+
+/* =========================================================================
+   COLOR MATH
+   =========================================================================
+   Pipeline for one photo:
+     1. Pixels are encoded sRGB (0-255). Undo the sRGB curve to get LINEAR
+        light, because light adds up linearly (code 128 is only ~22% of 255).
+     2. Use the four tapped corner marks to compute a HOMOGRAPHY: the
+        perspective transform from card millimetres to photo pixels. It
+        tells us where every color patch is, even if the phone was tilted.
+     3. Average each patch and the pad (trimmed mean, linear RGB).
+     4. COLOR CORRECTION: find the transform that turns the measured patch
+        colors back into their known values, then apply it to the pad.
+        a) per-channel tone curves from the 6 gray patches (fixes exposure,
+           white balance and the phone's tone curve);
+        b) a 3x4 color matrix fitted by least squares to all 18 patches
+           (fixes channel cross-talk; the 4th column absorbs flare).
+     5. Convert to CIELAB (L* lightness, a* green-red, b* blue-yellow), where
+        straight-line distance (Delta E) roughly matches how different two
+        colors look. Delta E ~ 1 is just visible side by side.
+     6. Find the closest point on the CALIBRATION PATH (the line joining
+        your standards' colors in Lab) and interpolate concentration
+        between the two neighboring standards.
+     7. The CONFIDENCE RANGE comes from how much repeat strips of the same
+        standard scatter along the path.
+   ========================================================================= */
+
+// ---- small 3-vector helpers (arrays [x, y, z]) ----
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mulS = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+// ---- sRGB <-> linear (IEC 61966-2-1) ----
+const srgbToLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+const linearToSrgb = c => c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+// Lookup table so we don't call pow() for every pixel.
+const LUT = Float64Array.from({ length: 256 }, (_, i) => srgbToLinear(i / 255));
+
+// Linear sRGB -> CIE XYZ (D65). Middle row is luminance Y.
+const RGB2XYZ = [[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]];
+const XYZ2RGB = [[3.2404542, -1.5371385, -0.4985314], [-0.9692660, 1.8760108, 0.0415560], [0.0556434, -0.2040259, 1.0572252]];
+const WHITE = [0.95047, 1.0, 1.08883]; // D65 reference white
+const mul3 = (m, v) => [dot(m[0], v), dot(m[1], v), dot(m[2], v)];
+const luminance = v => dot(RGB2XYZ[1], v);
+
+// CIELAB: L* = 116 f(Y/Yn) - 16, a* = 500 (f(X/Xn) - f(Y/Yn)), b* = 200 (f(Y/Yn) - f(Z/Zn))
+// f is a cube root, with a straight-line segment near black.
+const EPS = 216 / 24389, KAPPA = 24389 / 27;
+const fLab = t => t > EPS ? Math.cbrt(t) : (KAPPA * t + 16) / 116;
+const fLabInv = f => { const f3 = f * f * f; return f3 > EPS ? f3 : (116 * f - 16) / KAPPA; };
+function xyzToLab(x) {
+  const fx = fLab(x[0] / WHITE[0]), fy = fLab(x[1] / WHITE[1]), fz = fLab(x[2] / WHITE[2]);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function labToXyz(l) {
+  const fy = (l[0] + 16) / 116, fx = fy + l[1] / 500, fz = fy - l[2] / 200;
+  return [fLabInv(fx) * WHITE[0], fLabInv(fy) * WHITE[1], fLabInv(fz) * WHITE[2]];
+}
+const rgbToLab = v => xyzToLab(mul3(RGB2XYZ, v));
+const labToRgb = l => mul3(XYZ2RGB, labToXyz(l));
+function labToCss(lab) {
+  const c = labToRgb(lab).map(v => Math.round(Math.min(1, Math.max(0, linearToSrgb(v))) * 255));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// ---- linear algebra: Gaussian elimination and weighted least squares ----
+function solveLinear(A, b) {
+  const n = b.length, m = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r;
+    if (Math.abs(m[p][c]) < 1e-12) throw new Error("Singular matrix (are the corner taps distinct?)");
+    [m[c], m[p]] = [m[p], m[c]];
+    for (let r = c + 1; r < n; r++) {
+      const f = m[r][c] / m[c][c];
+      for (let k = c; k <= n; k++) m[r][k] -= f * m[c][k];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) {
+    let s = m[r][n];
+    for (let k = r + 1; k < n; k++) s -= m[r][k] * x[k];
+    x[r] = s / m[r][r];
+  }
+  return x;
+}
+// Minimizes sum w_i (row_i . x - y_i)^2 via the normal equations (X'WX) x = X'Wy.
+function leastSquares(rows, y, w) {
+  const k = rows[0].length;
+  const A = Array.from({ length: k }, () => new Array(k).fill(0)), b = new Array(k).fill(0);
+  rows.forEach((r, i) => {
+    const wi = w ? w[i] : 1;
+    for (let p = 0; p < k; p++) {
+      b[p] += wi * r[p] * y[i];
+      for (let q = 0; q < k; q++) A[p][q] += wi * r[p] * r[q];
+    }
+  });
+  return solveLinear(A, b);
+}
+
+// ---- homography: card mm -> photo px from 4 point pairs ----
+// [u' v' w'] = H [x y 1];  pixel = (u'/w', v'/w'). 8 unknowns, 2 equations per point.
+function homography(src, dst) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  }
+  return [...solveLinear(A, b), 1];
+}
+function hMap(h, p) {
+  const w = h[6] * p[0] + h[7] * p[1] + h[8];
+  return [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w];
+}
+function hScaleAt(h, p) { // pixels per mm near card point p
+  const o = hMap(h, p), x = hMap(h, [p[0] + 1, p[1]]), y = hMap(h, [p[0], p[1] + 1]);
+  return Math.sqrt(Math.hypot(x[0] - o[0], x[1] - o[1]) * Math.hypot(y[0] - o[0], y[1] - o[1]));
+}
+
+// ---- sampling (img = {w, h, data: RGBA bytes}) ----
+// Robust mean in LINEAR light: sort by luminance and drop the brightest and
+// darkest 10% (glints, strip edges, specks) before averaging.
+function robustMean(samples, clipped, trim = 0.1) {
+  if (!samples.length) return { mean: [0, 0, 0], sd: [0, 0, 0], n: 0, clipped: 0 };
+  const idx = samples.map((_, i) => i), lum = samples.map(luminance);
+  idx.sort((a, b) => lum[a] - lum[b]);
+  const drop = Math.floor(samples.length * trim), kept = idx.slice(drop, samples.length - drop);
+  let mean = [0, 0, 0];
+  for (const i of kept) mean = add(mean, samples[i]);
+  mean = mulS(mean, 1 / kept.length);
+  const ss = [0, 0, 0];
+  for (const i of kept) { const d = sub(samples[i], mean); ss[0] += d[0] ** 2; ss[1] += d[1] ** 2; ss[2] += d[2] ** 2; }
+  const den = Math.max(1, kept.length - 1);
+  return { mean, sd: ss.map(v => Math.sqrt(v / den)), n: kept.length, clipped: clipped / samples.length };
+}
+function pixel(img, x, y) {
+  const xi = Math.round(x), yi = Math.round(y);
+  if (xi < 0 || yi < 0 || xi >= img.w || yi >= img.h) return null;
+  const i = (yi * img.w + xi) * 4, d = img.data;
+  return { lin: [LUT[d[i]], LUT[d[i + 1]], LUT[d[i + 2]]],
+           clip: d[i] <= 1 || d[i] >= 254 || d[i + 1] <= 1 || d[i + 1] >= 254 || d[i + 2] <= 1 || d[i + 2] >= 254 };
+}
+function sampleCircle(img, c, r) {
+  const s = []; let clip = 0;
+  for (let y = Math.floor(c[1] - r); y <= Math.ceil(c[1] + r); y++)
+    for (let x = Math.floor(c[0] - r); x <= Math.ceil(c[0] + r); x++) {
+      if ((x - c[0]) ** 2 + (y - c[1]) ** 2 > r * r) continue;
+      const p = pixel(img, x, y); if (!p) continue;
+      s.push(p.lin); if (p.clip) clip++;
+    }
+  return robustMean(s, clip);
+}
+// Samples a card rectangle (mm) on a grid mapped through the homography, so
+// the samples follow the perspective-distorted patch.
+function sampleCardRect(img, h, r, grid = 24) {
+  const s = []; let clip = 0;
+  for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) {
+    const q = hMap(h, [r.x + r.w * (i + 0.5) / grid, r.y + r.h * (j + 0.5) / grid]);
+    const p = pixel(img, q[0], q[1]); if (!p) continue;
+    s.push(p.lin); if (p.clip) clip++;
+  }
+  return robustMean(s, clip);
+}
+
+// ---- color correction ----
+// Monotonic piecewise-linear curve through (x, y) points, extended linearly.
+function fitCurve(x, y) {
+  const idx = x.map((_, i) => i).sort((a, b) => x[a] - x[b]);
+  const xs = [], ys = [];
+  for (const i of idx) {
+    if (xs.length && Math.abs(x[i] - xs[xs.length - 1]) < 1e-4) { ys[ys.length - 1] = (ys[ys.length - 1] + y[i]) / 2; continue; }
+    xs.push(x[i]); ys.push(y[i]);
+  }
+  for (let i = 1; i < ys.length; i++) if (ys[i] < ys[i - 1]) ys[i] = ys[i - 1]; // more light in => never less out
+  return xs.length < 2 ? { xs: [0, 1], ys: [0, 1] } : { xs, ys };
+}
+function evalCurve(c, v) {
+  const { xs, ys } = c; let i = 0;
+  if (v >= xs[xs.length - 1]) i = xs.length - 2;
+  else if (v > xs[0]) while (v > xs[i + 1]) i++;
+  const t = (v - xs[i]) / (xs[i + 1] - xs[i]);
+  return ys[i] + t * (ys[i + 1] - ys[i]);
+}
+function applyCorrection(cc, v) {
+  const t = [evalCurve(cc.curves[0], v[0]), evalCurve(cc.curves[1], v[1]), evalCurve(cc.curves[2], v[2]), 1];
+  return cc.M.map(row => row[0] * t[0] + row[1] * t[1] + row[2] * t[2] + row[3] * t[3]);
+}
+// obs: [{measured, reference, isGray, weight}] in linear RGB.
+function fitCorrection(obs, ridge = 1e-3) {
+  // Stage 1: per-channel tone curves from the grays (anchored at 0 -> 0).
+  const grays = obs.filter(o => o.isGray);
+  const curves = [0, 1, 2].map(ch => grays.length >= 2
+    ? fitCurve([0, ...grays.map(g => g.measured[ch])], [0, ...grays.map(g => g.reference[ch])])
+    : { xs: [0, 1], ys: [0, 1] });
+  // Stage 2: 3x4 affine matrix, weighted least squares, with a small ridge
+  // penalty pulling it toward the identity so a poor photo can't give a wild matrix.
+  const toned = obs.map(o => [0, 1, 2].map(ch => evalCurve(curves[ch], o.measured[ch])));
+  const lambda = ridge * obs.length;
+  const M = [0, 1, 2].map(ch => {
+    const rows = toned.map(t => [t[0], t[1], t[2], 1]), w = obs.map(o => o.weight), y = obs.map(o => o.reference[ch]);
+    for (let k = 0; k < 4; k++) { const e = [0, 0, 0, 0]; e[k] = 1; rows.push(e); w.push(lambda); y.push(k === ch ? 1 : 0); }
+    return leastSquares(rows, y, w);
+  });
+  const cc = { curves, M };
+  // Quality: Delta E of every corrected patch vs its known color.
+  cc.patchDE = obs.map(o => dist(rgbToLab(applyCorrection(cc, o.measured)), rgbToLab(o.reference)));
+  cc.rms = Math.sqrt(cc.patchDE.reduce((a, d) => a + d * d, 0) / Math.max(1, cc.patchDE.length));
+  return cc;
+}
+const IDENTITY_CC = { curves: [0, 1, 2].map(() => ({ xs: [0, 1], ys: [0, 1] })), M: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]], patchDE: [], rms: 0 };
+
+// Known color of each card patch (linear RGB). Nominal printed values are
+// fine as long as you calibrate and measure with the SAME printed card: any
+// printing error is then the same in every photo and the calibration absorbs it.
+const patchReference = p => p.lab ? labToRgb(p.lab) : p.srgb.map(v => LUT[v]);
+const patchInner = p => ({ x: p.x + p.w * 0.2, y: p.y + p.h * 0.2, w: p.w * 0.6, h: p.h * 0.6 });
+
+// ---- full analysis of one photo ----
+function analyzePhoto(img, cornersPx, padPx, padRadiusPx) {
+  const warnings = [];
+  const h = homography(LAYOUT.fiducials, cornersPx);
+  const measured = LAYOUT.patches.map(p => {
+    const st = sampleCardRect(img, h, patchInner(p));
+    return { p, st, excluded: st.n === 0 || st.clipped > 0.2 }; // clipped patches have lost information
+  });
+  const bad = measured.filter(m => m.excluded).map(m => m.p.name);
+  if (bad.length) warnings.push(`Patches ignored (over/under-exposed or off-photo): ${bad.join(", ")}.`);
+  const obs = measured.filter(m => !m.excluded).map(m => ({
+    measured: m.st.mean, reference: patchReference(m.p), isGray: m.p.kind === "gray",
+    weight: m.p.kind === "pink" ? 3 : 1, // pinks look like the pad, so being right there matters most
+  }));
+  let cc = IDENTITY_CC;
+  if (obs.length >= 6) cc = fitCorrection(obs);
+  else warnings.push("Too few usable card patches; colors are NOT corrected.");
+  if (cc.rms > 3) warnings.push(`Card fit error is high (${cc.rms.toFixed(1)} ΔE). Check for glare or shadow on the card and that the corner marks were tapped accurately.`);
+
+  const pad = sampleCircle(img, padPx, padRadiusPx);
+  if (pad.n < 20) warnings.push("Very few pad pixels sampled; make the pad circle bigger.");
+  if (pad.clipped > 0.05) warnings.push("Part of the pad is over-exposed (glare). Tilt the card or move out of direct light.");
+  const corrected = applyCorrection(cc, pad.mean);
+  const lab = rgbToLab(corrected);
+  // Pixel noise of the pad average, expressed in Delta E.
+  const se = pad.sd.map(v => v / Math.sqrt(Math.max(1, pad.n)));
+  const padSigma = dist(rgbToLab(applyCorrection(cc, add(pad.mean, se))), lab) / Math.sqrt(3);
+  const spread = dist(rgbToLab(applyCorrection(cc, add(pad.mean, pad.sd))), lab);
+  if (spread > 12) warnings.push(`Pad color is uneven (spread ${spread.toFixed(0)} ΔE). Make sure the circle is inside the pad.`);
+  return { lab, padSigma, cardRms: cc.rms, warnings, h };
+}
+
+// ---- calibration curve ----
+// samples: [{c: mg/L, lab}]. Joins the mean Lab of each standard, in order of
+// concentration, into a polyline (the "calibration path").
+const DEFAULT_SIGMA = 2.0; // Delta E used until replicate strips exist
+function buildModel(samples) {
+  const groups = new Map();
+  for (const s of samples) { const k = Math.round(s.c * 1e6) / 1e6; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s.lab); }
+  const concs = [...groups.keys()].sort((a, b) => a - b);
+  if (concs.length < 2) return null;
+  const levels = concs.map(c => {
+    const labs = groups.get(c);
+    return { c, lab: mulS(labs.reduce(add, [0, 0, 0]), 1 / labs.length), n: labs.length, labs };
+  });
+  const arc = [0];
+  for (let i = 1; i < levels.length; i++) arc.push(arc[i - 1] + dist(levels[i].lab, levels[i - 1].lab));
+  // Pooled scatter ALONG the path: each replicate's deviation from its level
+  // mean, projected on the local path direction.
+  let ss = 0, dof = 0;
+  levels.forEach((l, i) => {
+    if (l.n < 2) return;
+    const a = levels[Math.max(0, i - 1)].lab, b = levels[Math.min(levels.length - 1, i + 1)].lab;
+    const d = sub(b, a), len = Math.hypot(...d), t = len > 1e-9 ? mulS(d, 1 / len) : [1, 0, 0];
+    for (const x of l.labs) ss += dot(sub(x, l.lab), t) ** 2;
+    dof += l.n - 1;
+  });
+  return { levels, arc, pooled: dof ? Math.sqrt(ss / dof) : null };
+}
+function concAtArc(m, u) {
+  const { levels, arc } = m, total = arc[arc.length - 1];
+  if (u <= 0) return levels[0].c;
+  if (u >= total) return levels[levels.length - 1].c;
+  let i = 0; while (i < arc.length - 2 && u > arc[i + 1]) i++;
+  const seg = arc[i + 1] - arc[i], t = seg > 0 ? (u - arc[i]) / seg : 0;
+  return levels[i].c + t * (levels[i + 1].c - levels[i].c);
+}
+function estimate(m, lab, measSigma = 0) {
+  const L = m.levels;
+  // 1. Closest point on the polyline.
+  let best = { d: Infinity, i: 0, t: 0, raw: 0 };
+  for (let i = 0; i < L.length - 1; i++) {
+    const p = L[i].lab, d = sub(L[i + 1].lab, p), len2 = dot(d, d);
+    const raw = len2 > 0 ? dot(sub(lab, p), d) / len2 : 0, t = Math.min(1, Math.max(0, raw));
+    const dd = dist(lab, add(p, mulS(d, t)));
+    if (dd < best.d) best = { d: dd, i, t, raw };
+  }
+  const segLen = m.arc[best.i + 1] - m.arc[best.i];
+  // 2. Position along the path; keep the unclamped value beyond the ends.
+  let u = m.arc[best.i] + best.t * segLen;
+  const below = best.i === 0 && best.raw < 0, above = best.i === L.length - 2 && best.raw > 1;
+  if (below) u = best.raw * segLen;
+  if (above) u = m.arc[best.i] + best.raw * segLen;
+  const p = L[best.i].lab, d = sub(L[best.i + 1].lab, p);
+  const offCurve = (below || above) ? dist(lab, add(p, mulS(d, best.raw))) : best.d;
+  // 3. Uncertainty along the path (Delta E): strip scatter, uncertainty of the
+  //    calibration means (sigma^2/n) and this photo's pixel noise.
+  const provisional = m.pooled == null, sCal = m.pooled ?? DEFAULT_SIGMA;
+  const nLocal = Math.min(L[best.i].n, L[best.i + 1].n);
+  const sigma = Math.sqrt(sCal * sCal * (1 + 1 / nLocal) + measSigma * measSigma);
+  // 4. Step +/-1.96 sigma along the path (about 95%) and convert to mg/L.
+  const dC = L[best.i + 1].c - L[best.i].c;
+  return {
+    value: concAtArc(m, u), low: concAtArc(m, u - 1.96 * sigma), high: concAtArc(m, u + 1.96 * sigma),
+    below, above, offCurve, sigma, provisional, sensitivity: dC > 0 ? segLen / dC : 0,
+  };
+}
+
+/* =========================================================================
+   STORAGE (IndexedDB: curves, points, readings, photos) + settings
+   ========================================================================= */
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open("nitrate-reader", 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        d.createObjectStore("curves", { keyPath: "id", autoIncrement: true });
+        d.createObjectStore("points", { keyPath: "id", autoIncrement: true }).createIndex("curveId", "curveId");
+        d.createObjectStore("readings", { keyPath: "id", autoIncrement: true });
+        d.createObjectStore("photos");
+      };
+      r.onsuccess = () => { DB.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  req(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const tx = DB.db.transaction(store, mode), r = fn(tx.objectStore(store));
+      tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error);
+    });
+  },
+  all: s => DB.req(s, "readonly", st => st.getAll()),
+  get: (s, k) => DB.req(s, "readonly", st => st.get(k)),
+  put: (s, v, k) => DB.req(s, "readwrite", st => k === undefined ? st.put(v) : st.put(v, k)),
+  del: (s, k) => DB.req(s, "readwrite", st => st.delete(k)),
+  clear: s => DB.req(s, "readwrite", st => st.clear()),
+  pointsFor: id => DB.req("points", "readonly", st => st.index("curveId").getAll(id)),
+};
+const settings = {
+  get devTime() { return +(localStorage.getItem("devTime") || 60); },
+  set devTime(v) { localStorage.setItem("devTime", String(Math.min(900, Math.max(5, v)))); },
+  get activeCurve() { const v = localStorage.getItem("activeCurve"); return v ? +v : null; },
+  set activeCurve(v) { v == null ? localStorage.removeItem("activeCurve") : localStorage.setItem("activeCurve", String(v)); },
+};
+async function modelFor(curveId) {
+  const pts = await DB.pointsFor(curveId);
+  return buildModel(pts.map(p => ({ c: p.conc, lab: p.lab })));
+}
+const newPhotoId = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* =========================================================================
+   UI HELPERS
+   ========================================================================= */
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtC = (v, below, above) => above ? `> ${v.toFixed(0)}` : below ? `< ${v.toFixed(v < 1 ? 1 : 0)}` : (v < 10 ? v.toFixed(1) : v.toFixed(0));
+const fmtTime = t => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const labText = l => `L* ${l[0].toFixed(1)}  a* ${l[1].toFixed(1)}  b* ${l[2].toFixed(1)}`;
+const swatch = (lab, cls = "swatch") => `<div class="${cls}" style="background:${labToCss(lab)}"></div>`;
+const warnHtml = ws => ws.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join("");
+
+// Simple modal. buttons: [{label, value, primary}]. onOpen(dialog) can wire inputs.
+function modal(title, bodyHtml, buttons, onClose) {
+  return new Promise(res => {
+    const d = document.createElement("dialog");
+    d.innerHTML = `<h3>${esc(title)}</h3><div>${bodyHtml}</div><div class="actions">${buttons.map((b, i) =>
+      `<button data-i="${i}" class="${b.primary ? "primary" : ""}">${esc(b.label)}</button>`).join("")}</div>`;
+    document.body.appendChild(d);
+    let value;
+    d.querySelectorAll(".actions button").forEach(btn => btn.onclick = () => {
+      value = buttons[+btn.dataset.i].value;
+      if (onClose) value = onClose(value, d);
+      d.close();
+    });
+    d.addEventListener("close", () => { d.remove(); res(value); });
+    d.showModal();
+  });
+}
+const confirmBox = (title, body, okLabel = "OK") =>
+  modal(title, body ? `<p>${esc(body)}</p>` : "", [{ label: "Cancel", value: false }, { label: okLabel, value: true, primary: true }]);
+
+async function shareOrDownload(blob, filename) {
+  const file = new File([blob], filename, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: filename }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// Beep: browsers only allow sound after a tap, so the Start tap unlocks it.
+let audioCtx = null;
+function unlockAudio() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { /* no audio */ }
+}
+function beep() {
+  if (!audioCtx) return;
+  for (let i = 0; i < 3; i++) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * 0.25;
+    o.frequency.value = 880; g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.2);
+  }
+}
+
+// Images: decode, rotate upright, downscale to <= 2000 px (still thousands of
+// pixels on the pad), and keep the RGBA pixels for measuring.
+const MAX_DIM = 2000;
+function imageFromSource(src, w, h) {
+  const s = Math.min(1, MAX_DIM / Math.max(w, h)), W = Math.round(w * s), H = Math.round(h * s);
+  const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(src, 0, 0, W, H);
+  return { w: W, h: H, data: ctx.getImageData(0, 0, W, H).data, canvas };
+}
+async function imageFromFile(file) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const img = imageFromSource(bmp, bmp.width, bmp.height); bmp.close?.(); return img;
+  } catch (e) {
+    const url = URL.createObjectURL(file);
+    try {
+      const im = new Image(); im.src = url; await im.decode();
+      return imageFromSource(im, im.naturalWidth, im.naturalHeight);
+    } finally { URL.revokeObjectURL(url); }
+  }
+}
+const canvasToJpeg = c => new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+
+/* =========================================================================
+   NAVIGATION (a stack of views; the phone's back button works too)
+   ========================================================================= */
+const nav = {
+  stack: [], cleanup: null,
+  render() {
+    if (this.cleanup) { try { this.cleanup(); } catch (e) { console.error(e); } this.cleanup = null; }
+    const top = this.stack[this.stack.length - 1];
+    $("#back").hidden = this.stack.length < 2;
+    $("#title").textContent = top.view.title || "Nitrate Strip Reader";
+    const root = $("#app"); root.innerHTML = ""; window.scrollTo(0, 0);
+    Promise.resolve(top.view(root, ...top.args)).then(c => { if (typeof c === "function") this.cleanup = c; })
+      .catch(e => { console.error(e); root.innerHTML = `<div class="warn">Something went wrong: ${esc(e.message)}</div>`; });
+  },
+  go(view, ...args) { this.stack.push({ view, args }); history.pushState({ i: this.stack.length - 1 }, ""); this.render(); },
+  replace(view, ...args) { this.stack[this.stack.length - 1] = { view, args }; this.render(); },
+  back() { history.back(); },
+  home() { const n = this.stack.length - 1; if (n > 0) history.go(-n); },
+};
+window.addEventListener("popstate", e => {
+  const i = e.state && typeof e.state.i === "number" ? e.state.i : 0;
+  if (i < nav.stack.length - 1) { nav.stack.length = i + 1; nav.render(); }
+});
+$("#back").onclick = () => nav.back();
+
+/* =========================================================================
+   VIEWS
+   ========================================================================= */
+const REQ_READING = { mode: "reading" };
+
+async function viewHome(root) {
+  const id = settings.activeCurve, curve = id ? await DB.get("curves", id) : null;
+  root.innerHTML = `
+    <div class="card">
+      <label class="field"><span>Test</span>
+        <select><option>Nitrate (0–50 mg/L NO3-N)</option></select></label>
+      <div class="row">
+        <div class="grow"><b>Development time</b><div class="muted">Use the same time for calibration and readings</div></div>
+        <button class="round" id="dm" aria-label="Less time">−</button>
+        <b id="dt" style="min-width:52px;text-align:center">${settings.devTime} s</b>
+        <button class="round" id="dp" aria-label="More time">+</button>
+      </div>
+    </div>
+    <div class="list"><button class="item" id="curve">
+      <div class="grow"><b>${curve ? "Curve: " + esc(curve.name) : "No calibration curve yet"}</b>
+      <div class="sub">${curve ? (curve.lot ? "Lot " + esc(curve.lot) : "Tap to manage curves") : "Calibrate with known standards before taking readings"}</div></div>
+      <span class="chev">›</span></button></div>
+    <ol class="steps">
+      <li>Dip the strip for about 1 second and shake off the excess.</li>
+      <li>Tap <b>Start</b> straight away.</li>
+      <li>Lay the strip pads-up in the dashed slot on the reference card while the timer runs.</li>
+    </ol>
+    <button class="big primary" id="start">▶ Start</button>
+    <label class="btn wide">Analyze an existing photo<input type="file" accept="image/*" id="file" hidden></label>
+    <div class="list">
+      <button class="item" data-go="log"><div class="grow">Reading log</div><span class="chev">›</span></button>
+      <button class="item" data-go="cal"><div class="grow">Calibration curves</div><span class="chev">›</span></button>
+      <button class="item" data-go="card"><div class="grow">Reference card (print)</div><span class="chev">›</span></button>
+      <button class="item" data-go="backup"><div class="grow">Backup &amp; restore</div><span class="chev">›</span></button>
+      <button class="item" data-go="help"><div class="grow">How to use</div><span class="chev">›</span></button>
+    </div>`;
+  const upd = d => { settings.devTime = settings.devTime + d; $("#dt").textContent = settings.devTime + " s"; };
+  $("#dm").onclick = () => upd(-5); $("#dp").onclick = () => upd(5);
+  $("#curve").onclick = () => nav.go(viewCalList);
+  $("#start").onclick = () => { unlockAudio(); nav.go(viewTimer, REQ_READING); };
+  $("#file").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    nav.go(viewSelect, REQ_READING, await imageFromFile(f), 0);
+  };
+  const views = { log: viewLog, cal: viewCalList, card: viewCard, backup: viewBackup, help: viewHelp };
+  root.querySelectorAll("[data-go]").forEach(b => b.onclick = () => nav.go(views[b.dataset.go]));
+}
+
+function viewTimer(root, req) {
+  const total = settings.devTime; let end = Date.now() + total * 1000, done = false, lock = null;
+  const C = 2 * Math.PI * 100;
+  root.innerHTML = `
+    ${req.mode === "calibration" ? `<p class="prompt">Standard: ${req.conc} mg/L NO3-N</p>` : ""}
+    <div class="timer"><svg viewBox="0 0 220 220"><circle cx="110" cy="110" r="100" fill="none" stroke="var(--line)" stroke-width="12"/>
+      <circle id="ring" cx="110" cy="110" r="100" fill="none" stroke="var(--accent)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
+      <div class="secs" id="secs">${total}</div></div>
+    <p style="text-align:center">Lay the strip pads-up in the card's strip slot. The camera opens when time is up. Take the photo right away, because the pad keeps changing color.</p>
+    <div class="row" style="justify-content:center"><button id="plus">+10 s</button><button id="skip">Skip</button></div>`;
+  if (navigator.wakeLock) navigator.wakeLock.request("screen").then(l => lock = l).catch(() => {});
+  const finish = () => { if (done) return; done = true; clearInterval(iv); beep(); navigator.vibrate?.([300, 120, 300]); nav.replace(viewCamera, req, end); };
+  const tick = () => {
+    const left = end - Date.now();
+    if (left <= 0 && !done) return finish();
+    $("#secs").textContent = Math.max(0, Math.ceil(left / 1000));
+    $("#ring").setAttribute("stroke-dashoffset", String(C * (1 - Math.max(0, Math.min(1, left / (total * 1000))))));
+  };
+  const iv = setInterval(tick, 100);
+  $("#plus").onclick = () => { end += 10000; };
+  $("#skip").onclick = () => { end = Date.now(); finish(); };
+  return () => { clearInterval(iv); lock?.release?.().catch(() => {}); };
+}
+viewTimer.title = "Developing";
+
+function viewCamera(root, req, timerEnd) {
+  root.innerHTML = `
+    <div class="cam" id="cam"><video playsinline muted autoplay></video><canvas id="ov"></canvas></div>
+    <p class="muted" style="text-align:center" id="hint">Fit the card in the white outline, with the strip in the yellow slot. Hold the phone flat above the card. Avoid shadows and glare.</p>
+    <button class="shutter" id="shoot" aria-label="Take photo" disabled>📷</button>
+    <label class="btn wide">Use the phone's camera app instead<input type="file" accept="image/*" capture="environment" id="file" hidden></label>`;
+  const video = $("video", root), ov = $("#ov"), cam = $("#cam");
+  let stream = null;
+  const delay = () => (Date.now() - timerEnd) / 1000;
+  function drawGuide() {
+    const dpr = devicePixelRatio || 1, cw = cam.clientWidth, ch = cam.clientHeight;
+    ov.width = cw * dpr; ov.height = ch * dpr;
+    const ctx = ov.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cw, ch);
+    const vw = video.videoWidth || cw, vh = video.videoHeight || ch, vs = Math.min(cw / vw, ch / vh);
+    const rx = (cw - vw * vs) / 2, ry = (ch - vh * vs) / 2, rw = vw * vs, rh = vh * vs; // visible video rect
+    const s = Math.min(rw * 0.88 / LAYOUT.width, rh * 0.8 / LAYOUT.height);
+    const ox = rx + (rw - LAYOUT.width * s) / 2, oy = ry + (rh - LAYOUT.height * s) / 2;
+    const P = (x, y) => [ox + x * s, oy + y * s];
+    ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.strokeRect(ox, oy, LAYOUT.width * s, LAYOUT.height * s);
+    const f = LAYOUT.fiducialSize * s; ctx.fillStyle = "#fff"; ctx.font = "bold 14px system-ui";
+    LAYOUT.fiducials.forEach(([x, y], i) => { const [px, py] = P(x, y); ctx.strokeRect(px - f / 2, py - f / 2, f, f); ctx.fillText(String(i + 1), px + f * 0.7, py + f * 0.9); });
+    const sl = LAYOUT.stripSlot, [sx, sy] = P(sl.x, sl.y);
+    ctx.setLineDash([8, 6]); ctx.strokeStyle = "#ffeb3b"; ctx.strokeRect(sx, sy, sl.w * s, sl.h * s); ctx.setLineDash([]);
+  }
+  async function start() {
+    if (!navigator.mediaDevices?.getUserMedia) { $("#hint").textContent = "Live camera isn't available here (the page must be opened over https). Use the phone's camera app button below."; return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      video.srcObject = stream; await video.play().catch(() => {});
+      $("#shoot").disabled = false;
+    } catch (e) {
+      $("#hint").textContent = `Camera unavailable (${e.name}). Allow camera access, or use the phone's camera app button below.`;
+    }
+  }
+  video.addEventListener("loadedmetadata", drawGuide);
+  const ro = new ResizeObserver(drawGuide); ro.observe(cam);
+  $("#shoot").onclick = () => {
+    if (!video.videoWidth) return;
+    const img = imageFromSource(video, video.videoWidth, video.videoHeight);
+    nav.replace(viewSelect, req, img, delay());
+  };
+  $("#file").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const d = delay();
+    nav.replace(viewSelect, req, await imageFromFile(f), d);
+  };
+  start(); drawGuide();
+  return () => { ro.disconnect(); stream?.getTracks().forEach(t => t.stop()); };
+}
+viewCamera.title = "Photograph card + strip";
+
+const PROMPTS = ["Tap the center of corner mark 1 (top-left)", "Tap the center of corner mark 2 (top-right)",
+  "Tap the center of corner mark 3 (bottom-right)", "Tap the center of corner mark 4 (bottom-left)",
+  "Tap the center of the NITRATE pad"];
+
+function viewSelect(root, req, img, captureDelay) {
+  const corners = []; let pad = null, padMm = LAYOUT.padRadiusMm;
+  root.innerHTML = `
+    <div class="prompt" id="prompt"></div>
+    <div class="viewer" id="viewer"><canvas id="cv"></canvas>
+      <div class="zoom"><button data-z="in" aria-label="Zoom in">+</button><button data-z="out" aria-label="Zoom out">−</button><button data-z="fit" aria-label="Fit">⤢</button></div></div>
+    <p class="muted">Pinch or use + to zoom, drag to move. Tap to place a point.</p>
+    <div id="padrow" hidden><label class="field"><span>Pad circle size</span><input type="range" id="rad" min="0.5" max="3" step="0.1" value="${padMm}"></label></div>
+    <div class="row"><button id="undo" class="grow">↶ Undo</button><button id="reset" class="grow">Start over</button></div>
+    <button class="big primary" id="go" disabled>Analyze</button>`;
+  const viewer = $("#viewer"), cv = $("#cv"), ctx = cv.getContext("2d");
+  let s = 1, tx = 0, ty = 0, fitS = 1, cw = 0, ch = 0;
+  const H = () => corners.length === 4 ? homography(LAYOUT.fiducials, corners) : null;
+  const padRadiusPx = () => { const h = H(); return h ? hScaleAt(h, [LAYOUT.stripSlot.x + LAYOUT.stripSlot.w / 2, LAYOUT.stripSlot.y + LAYOUT.stripSlot.h / 2]) * padMm : 20; };
+  const step = () => corners.length < 4 ? corners.length : (pad ? 5 : 4);
+
+  function fit() { fitS = Math.min(cw / img.w, ch / img.h); s = fitS; tx = (cw - img.w * s) / 2; ty = (ch - img.h * s) / 2; }
+  function resize() {
+    const dpr = devicePixelRatio || 1; cw = viewer.clientWidth; ch = viewer.clientHeight;
+    cv.width = cw * dpr; cv.height = ch * dpr; fit(); draw();
+  }
+  function zoomAt(f, mx, my) {
+    const ns = Math.min(fitS * 25, Math.max(fitS * 0.8, s * f));
+    tx = mx - (mx - tx) * ns / s; ty = my - (my - ty) * ns / s; s = ns; draw();
+  }
+  const scr = p => [p[0] * s + tx, p[1] * s + ty];
+  function draw() {
+    const dpr = devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = s < 2;
+    ctx.drawImage(img.canvas, tx, ty, img.w * s, img.h * s);
+    const h = H();
+    if (h) {
+      const quad = (r, color) => {
+        const pts = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(p => scr(hMap(h, p)));
+        ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+        ctx.strokeStyle = color; ctx.stroke();
+      };
+      ctx.lineWidth = 1.5;
+      quad({ x: 0, y: 0, w: LAYOUT.width, h: LAYOUT.height }, "rgba(255,255,255,.8)");
+      LAYOUT.patches.forEach(p => quad(patchInner(p), "#b6ff3b"));
+      quad(LAYOUT.stripSlot, "#ffeb3b");
+    }
+    ctx.font = "bold 15px system-ui";
+    corners.forEach((c, i) => {
+      const [x, y] = scr(c);
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x - 12, y); ctx.lineTo(x + 12, y); ctx.moveTo(x, y - 12); ctx.lineTo(x, y + 12); ctx.stroke();
+      ctx.strokeStyle = "#22e5ff"; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = "#22e5ff"; ctx.fillText(String(i + 1), x + 7, y + 18);
+    });
+    if (pad) {
+      const [x, y] = scr(pad);
+      ctx.beginPath(); ctx.arc(x, y, padRadiusPx() * s, 0, 2 * Math.PI);
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 4; ctx.stroke(); ctx.strokeStyle = "#ff4d6d"; ctx.lineWidth = 2; ctx.stroke();
+    }
+    $("#prompt").textContent = step() < 5 ? PROMPTS[step()] : "Check the green boxes sit inside the color patches and the red circle is inside the pad, then tap Analyze.";
+    $("#padrow").hidden = corners.length < 4;
+    $("#go").disabled = step() !== 5;
+  }
+  function tap(mx, my) {
+    const p = [(mx - tx) / s, (my - ty) / s];
+    if (p[0] < 0 || p[1] < 0 || p[0] > img.w || p[1] > img.h) return;
+    if (corners.length < 4) corners.push(p); else pad = p;
+    draw();
+  }
+  // Pointer handling: one finger drags (or taps), two fingers pinch-zoom.
+  const pts = new Map(); let gesture = null;
+  const local = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener("pointerdown", e => {
+    cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, local(e));
+    if (pts.size === 1) gesture = { tap: true, start: local(e), t: Date.now(), last: local(e) };
+    else gesture = { tap: false, pinch: true };
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId), cur = local(e);
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      const other = a === prev ? b : a;
+      const d0 = Math.hypot(prev[0] - other[0], prev[1] - other[1]), d1 = Math.hypot(cur[0] - other[0], cur[1] - other[1]);
+      const m0 = [(prev[0] + other[0]) / 2, (prev[1] + other[1]) / 2], m1 = [(cur[0] + other[0]) / 2, (cur[1] + other[1]) / 2];
+      tx += m1[0] - m0[0]; ty += m1[1] - m0[1];
+      if (d0 > 0) zoomAt(d1 / d0, m1[0], m1[1]); else draw();
+    } else if (pts.size === 1 && gesture) {
+      if (Math.hypot(cur[0] - gesture.start[0], cur[1] - gesture.start[1]) > 8) gesture.tap = false;
+      if (!gesture.tap) { tx += cur[0] - prev[0]; ty += cur[1] - prev[1]; draw(); }
+    }
+    pts.set(e.pointerId, cur);
+  });
+  const up = e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size === 0 && gesture?.tap && Date.now() - gesture.t < 600) tap(...gesture.start);
+    if (pts.size === 0) gesture = null;
+  };
+  cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", e => { pts.delete(e.pointerId); gesture = null; });
+  cv.addEventListener("wheel", e => { e.preventDefault(); const [mx, my] = local(e); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, mx, my); }, { passive: false });
+  root.querySelectorAll("[data-z]").forEach(b => b.onclick = () => {
+    if (b.dataset.z === "fit") { fit(); draw(); } else zoomAt(b.dataset.z === "in" ? 1.6 : 1 / 1.6, cw / 2, ch / 2);
+  });
+  $("#rad").oninput = e => { padMm = +e.target.value; draw(); };
+  $("#undo").onclick = () => { if (pad) pad = null; else corners.pop(); draw(); };
+  $("#reset").onclick = () => { corners.length = 0; pad = null; draw(); };
+  $("#go").onclick = async () => {
+    $("#go").disabled = true;
+    try {
+      const a = analyzePhoto(img, corners, pad, padRadiusPx());
+      const photo = await canvasToJpeg(img.canvas);
+      if (req.mode === "calibration") await saveCalibration(req, a, photo);
+      else nav.replace(viewResult, a, photo, captureDelay);
+    } catch (e) {
+      alert("Analysis failed: " + e.message); $("#go").disabled = false;
+    }
+  };
+  const ro = new ResizeObserver(resize); ro.observe(viewer);
+  resize();
+  return () => ro.disconnect();
+}
+viewSelect.title = "Select card and pad";
+
+async function saveCalibration(req, a, photo) {
+  const body = `<div class="row">${swatch(a.lab)}<div>${labText(a.lab)}<div class="muted">Card fit error ${a.cardRms.toFixed(2)} ΔE</div></div></div>${warnHtml(a.warnings)}`;
+  const ok = await modal(`Standard ${req.conc} mg/L`, body, [{ label: "Discard", value: false }, { label: "Add to curve", value: true, primary: true }]);
+  if (!ok) { nav.back(); return; }
+  const photoId = newPhotoId();
+  await DB.put("photos", photo, photoId);
+  await DB.put("points", { curveId: req.curveId, conc: req.conc, lab: a.lab, cardRms: a.cardRms, time: Date.now(), photoId });
+  nav.back();
+}
+
+async function viewResult(root, a, photo, captureDelay) {
+  const id = settings.activeCurve, curve = id ? await DB.get("curves", id) : null;
+  const m = curve ? await modelFor(id) : null;
+  const e = m ? estimate(m, a.lab, a.padSigma) : null;
+  const readings = await DB.all("readings");
+  const sites = [...new Map(readings.sort((x, y) => y.time - x.time).map(r => [r.site, 1])).keys()];
+  const warnings = [...a.warnings];
+  if (e) {
+    if (e.offCurve > 4 && e.offCurve > 3 * e.sigma) warnings.push(`The pad color is ${e.offCurve.toFixed(1)} ΔE away from the calibration curve. The strip lot, timing or lighting may not match the calibration.`);
+    if (e.provisional) warnings.push("Confidence range is provisional: add 2–3 strips for each standard to measure the real scatter.");
+    if (captureDelay > 30) warnings.push(`Photo taken ${captureDelay.toFixed(0)} s after the timer ended. The pad may have kept developing.`);
+  }
+  root.innerHTML = `
+    ${!e ? `<div class="card"><b>${curve ? `Curve "${esc(curve.name)}" needs standards at two or more concentrations.` : "No calibration curve selected."}</b>
+      <p class="muted">Pad color: ${labText(a.lab)}</p><button id="tocal" class="wide">Calibration curves</button></div>` : `
+    <div class="row">${swatch(a.lab, "swatch")}<div class="grow">
+      <div class="result-num">${fmtC(e.value, e.below, e.above)} <span style="font-size:22px">mg/L</span></div>
+      <div class="muted">nitrate-N (NO3-N)</div></div></div>
+    <p><b>95% range: ${e.low.toFixed(1)} – ${e.high.toFixed(1)} mg/L NO3-N</b><br>
+      As nitrate ion: ${fmtC(e.value * NO3_PER_NO3N, e.below, e.above)} mg/L NO3- (${(e.low * NO3_PER_NO3N).toFixed(0)}–${(e.high * NO3_PER_NO3N).toFixed(0)})</p>
+    ${e.value >= 10 && !e.below ? `<p class="danger">At or above the US EPA drinking-water limit (10 mg/L NO3-N).</p>` : ""}`}
+    ${warnHtml(warnings)}
+    <div class="card">
+      <label class="field"><span>Site name</span><input type="text" id="site" list="sites" value="${esc(sites[0] || "")}" placeholder="e.g. Muddy Branch"></label>
+      <datalist id="sites">${sites.map(s => `<option value="${esc(s)}">`).join("")}</datalist>
+      <label class="field"><span>Notes (optional)</span><input type="text" id="notes"></label>
+      <p class="muted" id="gps">📍 Getting location…</p>
+      <button class="big primary" id="save" ${e ? "" : "disabled"}>Save to log</button>
+    </div>
+    <details class="card"><summary>Measurement details</summary>
+      <dl class="kv">
+        <dt>Pad color</dt><dd>${labText(a.lab)}</dd>
+        <dt>Card fit error</dt><dd>${a.cardRms.toFixed(2)} ΔE (under 2 is good)</dd>
+        ${e ? `<dt>Off-curve distance</dt><dd>${e.offCurve.toFixed(2)} ΔE</dd>
+        <dt>Sensitivity here</dt><dd>${e.sensitivity.toFixed(2)} ΔE per mg/L</dd>
+        <dt>σ along curve</dt><dd>${e.sigma.toFixed(2)} ΔE${e.provisional ? " (default)" : ""}</dd>` : ""}
+        <dt>Photo delay</dt><dd>${captureDelay.toFixed(0)} s after timer</dd>
+      </dl>
+      ${m ? `<div class="levels">${m.levels.map(l => `<div>${swatch(l.lab)}${l.c}</div>`).join("")}</div>` : ""}
+    </details>`;
+  $("#tocal") && ($("#tocal").onclick = () => nav.go(viewCalList));
+  let pos = null;
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(p => {
+      pos = p.coords; const g = $("#gps");
+      if (g) g.textContent = `📍 ${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)} (±${pos.accuracy.toFixed(0)} m)`;
+    }, err => { const g = $("#gps"); if (g) g.textContent = "📍 Location not recorded: " + err.message; },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+  } else $("#gps").textContent = "📍 Location not available on this device";
+  $("#save").onclick = async () => {
+    const site = $("#site").value.trim();
+    if (!site) { alert("Enter a site name."); return; }
+    $("#save").disabled = true;
+    const photoId = newPhotoId();
+    await DB.put("photos", photo, photoId);
+    await DB.put("readings", {
+      time: Date.now(), site, notes: $("#notes").value.trim(),
+      lat: pos?.latitude ?? null, lon: pos?.longitude ?? null, gpsAcc: pos?.accuracy ?? null,
+      no3n: e.value, low: e.low, high: e.high, below: e.below, above: e.above, provisional: e.provisional,
+      lab: a.lab, cardRms: a.cardRms, offCurve: e.offCurve, curveId: id, curveName: curve.name,
+      devTime: settings.devTime, captureDelay, photoId,
+    });
+    nav.home();
+  };
+}
+viewResult.title = "Result";
+
+async function viewCalList(root) {
+  const curves = (await DB.all("curves")).sort((a, b) => b.created - a.created), active = settings.activeCurve;
+  root.innerHTML = `
+    <button class="big primary" id="new">+ New curve</button>
+    ${curves.length ? `<p class="muted">Select the curve to use for readings. Tap a name to add standards.</p><div class="list">${curves.map(c => `
+      <div class="item"><input type="radio" name="act" value="${c.id}" ${c.id === active ? "checked" : ""} style="width:22px;height:22px;accent-color:var(--accent)">
+      <div class="grow" data-open="${c.id}"><b>${esc(c.name)}</b><div class="sub">${c.lot ? "Lot " + esc(c.lot) + " · " : ""}created ${fmtTime(c.created)}</div></div>
+      <span class="chev" data-open="${c.id}">›</span></div>`).join("")}</div>` :
+      `<div class="card"><p>No curves yet.</p><p class="muted">Make one curve for each box or lot of strips. Then photograph strips dipped in standards (e.g. 0, 5, 10, 20, 50 mg/L NO3-N). Two or three strips per standard give a real confidence range.</p></div>`}`;
+  root.querySelectorAll("input[name=act]").forEach(r => r.onchange = () => { settings.activeCurve = +r.value; });
+  root.querySelectorAll("[data-open]").forEach(el => el.onclick = () => nav.go(viewCurve, +el.dataset.open));
+  $("#new").onclick = async () => {
+    const vals = await modal("New calibration curve",
+      `<label class="field"><span>Name</span><input type="text" id="cn" placeholder="e.g. Hach bottle Dec 2026"></label>
+       <label class="field"><span>Strip lot / expiry (optional)</span><input type="text" id="cl"></label>`,
+      [{ label: "Cancel", value: null }, { label: "Create", value: "ok", primary: true }],
+      (v, d) => v ? { name: $("#cn", d).value.trim(), lot: $("#cl", d).value.trim() } : null);
+    if (!vals || !vals.name) return;
+    const id = await DB.put("curves", { name: vals.name, lot: vals.lot, created: Date.now() });
+    if (settings.activeCurve == null) settings.activeCurve = id;
+    nav.go(viewCurve, id);
+  };
+}
+viewCalList.title = "Calibration curves";
+
+async function viewCurve(root, id) {
+  const c = await DB.get("curves", id);
+  if (!c) { root.innerHTML = "<p>Curve not found.</p>"; return; }
+  const pts = (await DB.pointsFor(id)).sort((a, b) => a.conc - b.conc || a.time - b.time);
+  const m = buildModel(pts.map(p => ({ c: p.conc, lab: p.lab })));
+  $("#title").textContent = c.name;
+  const byLevel = new Map(); pts.forEach(p => { if (!byLevel.has(p.conc)) byLevel.set(p.conc, []); byLevel.get(p.conc).push(p); });
+  root.innerHTML = `
+    <button class="big primary" id="add">📷 Add standard</button>
+    ${m ? `<div class="card"><b>Calibration path</b>
+      <div class="levels">${m.levels.map(l => `<div>${swatch(l.lab)}${l.c}<br>n=${l.n}</div>`).join("")}</div>
+      <p class="muted">${m.pooled == null ? "Scatter not measured yet: add a second strip at any standard." : `Strip-to-strip scatter along the curve: ${m.pooled.toFixed(2)} ΔE`}</p>
+      <p class="muted">${m.levels.slice(0, -1).map((l, i) => `${l.c}–${m.levels[i + 1].c} mg/L: ${((m.arc[i + 1] - m.arc[i]) / (m.levels[i + 1].c - l.c)).toFixed(2)} ΔE per mg/L`).join("<br>")}</p>
+      <p class="muted">More ΔE per mg/L means more precise readings in that range.</p></div>`
+      : `<div class="card">Add standards at two or more concentrations to build the curve.</div>`}
+    ${[...byLevel.entries()].map(([conc, ps]) => `<h2>${conc} mg/L NO3-N</h2><div class="list">${ps.map(p => `
+      <div class="item">${swatch(p.lab)}<div class="grow">${labText(p.lab)}<div class="sub">${fmtTime(p.time)} · card fit ${p.cardRms.toFixed(1)} ΔE</div></div>
+      <button data-del="${p.id}" aria-label="Delete">✕</button></div>`).join("")}</div>`).join("")}
+    <button class="wide danger" id="delcurve" style="margin-top:24px">Delete this curve</button>`;
+  root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!await confirmBox("Delete this calibration strip?", "", "Delete")) return;
+    const p = pts.find(x => x.id === +b.dataset.del);
+    await DB.del("points", p.id); if (p.photoId) await DB.del("photos", p.photoId);
+    nav.render();
+  });
+  $("#delcurve").onclick = async () => {
+    if (!await confirmBox(`Delete curve "${c.name}"?`, "Its calibration strips are deleted too. Saved readings keep their values.", "Delete")) return;
+    for (const p of pts) { await DB.del("points", p.id); if (p.photoId) await DB.del("photos", p.photoId); }
+    await DB.del("curves", id);
+    if (settings.activeCurve === id) settings.activeCurve = null;
+    nav.back();
+  };
+  $("#add").onclick = async () => {
+    const conc = await modal("Which standard?",
+      `<div class="chips">${[0, 5, 10, 20, 50].map(v => `<button data-c="${v}">${v} mg/L</button>`).join("")}</div>
+       <label class="field"><span>Other (mg/L NO3-N)</span><input type="number" id="cc" inputmode="decimal" min="0" step="any"></label>`,
+      [{ label: "Cancel", value: null }, { label: "Use other", value: "other", primary: true }],
+      (v, d) => v === "other" ? parseFloat($("#cc", d).value) : v);
+    if (conc == null || !(conc >= 0)) return;
+    if (!await confirmBox(`Standard ${conc} mg/L`, "Dip a fresh strip in the standard for about 1 second, shake off the excess, then tap Start. Use the same technique as for field readings.", "Start")) return;
+    unlockAudio();
+    nav.go(viewTimer, { mode: "calibration", conc, curveId: id });
+  };
+}
+// Standard chips in the "Which standard?" dialog pick a value directly.
+document.addEventListener("click", ev => {
+  const b = ev.target.closest && ev.target.closest("dialog [data-c]");
+  if (!b) return;
+  const d = b.closest("dialog"); $("#cc", d).value = b.dataset.c;
+  $(".actions .primary", d).click();
+});
+viewCurve.title = "Curve";
+
+async function viewLog(root) {
+  const rs = (await DB.all("readings")).sort((a, b) => b.time - a.time);
+  root.innerHTML = `
+    <div class="row"><button class="grow" id="csv" ${rs.length ? "" : "disabled"}>Export CSV</button>
+      <button class="grow" id="zip" ${rs.length ? "" : "disabled"}>CSV + photos (ZIP)</button></div>
+    ${rs.length ? `<div class="list">${rs.map(r => `
+      <button class="item" data-id="${r.id}">${swatch(r.lab)}<div class="grow"><b>${esc(r.site)} · ${fmtC(r.no3n, r.below, r.above)} mg/L</b>
+      <div class="sub">${fmtTime(r.time)} · 95%: ${r.low.toFixed(1)}–${r.high.toFixed(1)}</div></div><span class="chev">›</span></button>`).join("")}</div>`
+      : `<div class="card">No readings yet.</div>`}`;
+  root.querySelectorAll("[data-id]").forEach(b => b.onclick = () => nav.go(viewReading, +b.dataset.id));
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  $("#csv").onclick = () => shareOrDownload(new Blob([readingsCsv(rs)], { type: "text/csv" }), `nitrate_log_${stamp}.csv`);
+  $("#zip").onclick = async () => {
+    const enc = new TextEncoder(), files = [{ name: "nitrate_log.csv", data: enc.encode(readingsCsv(rs)) }];
+    for (const r of rs) {
+      const b = r.photoId && await DB.get("photos", r.photoId);
+      if (b) files.push({ name: `photos/${r.photoId}.jpg`, data: new Uint8Array(await b.arrayBuffer()) });
+    }
+    shareOrDownload(makeZip(files), `nitrate_log_${stamp}.zip`);
+  };
+}
+viewLog.title = "Reading log";
+
+async function viewReading(root, id) {
+  const r = await DB.get("readings", id);
+  if (!r) { root.innerHTML = "<p>Reading not found.</p>"; return; }
+  const photo = r.photoId ? await DB.get("photos", r.photoId) : null, url = photo ? URL.createObjectURL(photo) : null;
+  $("#title").textContent = r.site;
+  root.innerHTML = `
+    ${url ? `<img class="photo" src="${url}" alt="Strip photo">` : ""}
+    <div class="card"><div class="result-num">${fmtC(r.no3n, r.below, r.above)} <span style="font-size:20px">mg/L NO3-N</span></div>
+    <dl class="kv">
+      <dt>95% range</dt><dd>${r.low.toFixed(1)}–${r.high.toFixed(1)} mg/L${r.provisional ? " (provisional)" : ""}</dd>
+      <dt>As NO3-</dt><dd>${(r.no3n * NO3_PER_NO3N).toFixed(1)} mg/L</dd>
+      <dt>Date &amp; time</dt><dd>${fmtTime(r.time)}</dd>
+      <dt>Location</dt><dd>${r.lat == null ? "Not recorded" : `<a href="https://maps.google.com/?q=${r.lat},${r.lon}" target="_blank" rel="noopener">${r.lat.toFixed(6)}, ${r.lon.toFixed(6)}</a> (±${(r.gpsAcc ?? 0).toFixed(0)} m)`}</dd>
+      <dt>Pad color</dt><dd>${labText(r.lab)}</dd>
+      <dt>Card fit / off-curve</dt><dd>${r.cardRms.toFixed(2)} / ${r.offCurve.toFixed(2)} ΔE</dd>
+      <dt>Curve</dt><dd>${esc(r.curveName)}</dd>
+      <dt>Timing</dt><dd>${r.devTime} s, photo +${r.captureDelay.toFixed(0)} s</dd>
+      ${r.notes ? `<dt>Notes</dt><dd>${esc(r.notes)}</dd>` : ""}
+    </dl></div>
+    <button class="wide danger" id="del">Delete reading</button>`;
+  $("#del").onclick = async () => {
+    if (!await confirmBox("Delete this reading?", "", "Delete")) return;
+    await DB.del("readings", id); if (r.photoId) await DB.del("photos", r.photoId);
+    nav.back();
+  };
+  return () => url && URL.revokeObjectURL(url);
+}
+
+function readingsCsv(rs) {
+  const q = v => { const s = v == null ? "" : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const two = n => String(n).padStart(2, "0");
+  const head = ["id", "date_local", "time_local", "timestamp_iso", "site", "latitude", "longitude", "gps_accuracy_m",
+    "nitrate_N_mg_L", "nitrate_N_low_95", "nitrate_N_high_95", "nitrate_NO3_mg_L", "below_range", "above_range",
+    "provisional_uncertainty", "L", "a", "b", "card_fit_dE", "off_curve_dE", "curve", "dev_time_s", "capture_delay_s", "photo_file", "notes"];
+  const rows = rs.map(r => {
+    const t = new Date(r.time);
+    return [r.id, `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}`, `${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`,
+      t.toISOString(), r.site, r.lat?.toFixed(6), r.lon?.toFixed(6), r.gpsAcc?.toFixed(0),
+      r.no3n.toFixed(2), r.low.toFixed(2), r.high.toFixed(2), (r.no3n * NO3_PER_NO3N).toFixed(1), r.below, r.above, r.provisional,
+      r.lab[0].toFixed(2), r.lab[1].toFixed(2), r.lab[2].toFixed(2), r.cardRms.toFixed(2), r.offCurve.toFixed(2),
+      r.curveName, r.devTime, r.captureDelay.toFixed(0), r.photoId ? r.photoId + ".jpg" : "", r.notes].map(q).join(",");
+  });
+  return [head.join(","), ...rows].join("\r\n") + "\r\n";
+}
+
+// Minimal ZIP writer (files stored uncompressed; JPEGs are already compressed).
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [], now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  let offset = 0, cdSize = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, size, true); lh.setUint32(22, size, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(lh, name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, size, true); ch.setUint32(24, size, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(ch, name);
+    offset += 30 + name.length + size; cdSize += 46 + name.length;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+
+// Reference card as SVG in real millimetres (prints at true size at 100% scale).
+function cardSvg() {
+  const L = LAYOUT, W = L.width, H = L.height, f = L.fiducialSize;
+  const t = (x, y, s, txt, weight = 400, anchor = "middle", fill = "#333") =>
+    `<text x="${x}" y="${y}" font-size="${s}" font-family="Helvetica, Arial, sans-serif" font-weight="${weight}" text-anchor="${anchor}" fill="${fill}">${txt}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}">
+    <rect x="0.1" y="0.1" width="${W - 0.2}" height="${H - 0.2}" fill="#fff" stroke="#999" stroke-width="0.2" stroke-dasharray="1 1"/>
+    ${L.fiducials.map(([x, y], i) => `<rect x="${x - f / 2}" y="${y - f / 2}" width="${f}" height="${f}" fill="#000"/>
+      <circle cx="${x}" cy="${y}" r="0.5" fill="#fff"/>
+      ${t(x + (x < W / 2 ? 4.3 : -4.3), y + (y < H / 2 ? 5.3 : -3.3), 2.6, i + 1, 700, x < W / 2 ? "start" : "end", "#000")}`).join("")}
+    ${L.patches.map(p => `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="rgb(${p.srgb.join(",")})"/>`).join("")}
+    <rect x="${L.stripSlot.x}" y="${L.stripSlot.y}" width="${L.stripSlot.w}" height="${L.stripSlot.h}" fill="none" stroke="#666" stroke-width="0.25" stroke-dasharray="1.2 0.8"/>
+    ${t(L.stripSlot.x + 1.5, L.stripSlot.y + L.stripSlot.h - 1.5, 2, "lay strip here, pads up", 400, "start", "#999")}
+    ${t(W / 2, 7, 2.6, `NITRATE STRIP REFERENCE CARD v${L.version}`, 700)}
+    ${t(W / 2, 62.5, 2, "Print at 100%. Keep dry, flat and out of sunlight.")}
+    ${t(W / 2, 65.5, 2, "Use the same printed card for calibration and readings.")}
+  </svg>`;
+}
+function viewCard(root) {
+  root.innerHTML = `
+    <div class="card card-preview">${cardSvg()}</div>
+    <button class="big primary" id="print">🖨 Print cards</button>
+    <div class="card"><b>Printing tips</b><ul class="muted">
+      <li>In the print dialog, set scale to <b>100%</b> / "Actual size", not "Fit to page".</li>
+      <li>Check that the ruler at the bottom of the page measures exactly 50 mm.</li>
+      <li>Use matte white paper. A laser printer is the most stable choice.</li>
+      <li>Use the <b>same printed card</b> for calibration and readings. If you reprint it, calibrate again.</li>
+      <li>Keep it dry and out of sunlight. A matte laminating pouch is fine; glossy lamination causes glare.</li></ul>
+      <p class="muted">Printing from a computer is usually more reliable than printing from a phone.</p></div>`;
+  $("#print").onclick = () => {
+    const ruler = `<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="8mm" viewBox="0 0 120 8">
+      <line x1="0" y1="6" x2="50" y2="6" stroke="#000" stroke-width="0.3"/>
+      ${Array.from({ length: 11 }, (_, i) => `<line x1="${i * 5}" y1="6" x2="${i * 5}" y2="${i % 2 ? 4.5 : 3}" stroke="#000" stroke-width="0.3"/>`).join("")}
+      <text x="53" y="6" font-size="2.8" font-family="Helvetica, Arial, sans-serif">← this line should measure exactly 50 mm</text></svg>`;
+    $("#print-area").innerHTML = cardSvg() + cardSvg() + cardSvg() + ruler;
+    window.print();
+  };
+}
+viewCard.title = "Reference card";
+
+async function viewBackup(root) {
+  let est = "";
+  try { const e = await navigator.storage?.estimate(); if (e) est = `Using about ${(e.usage / 1e6).toFixed(1)} MB.`; } catch (e) { /* ignore */ }
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  root.innerHTML = `
+    <div class="card"><p>Your curves, readings and photos are saved <b>only in this browser on this phone</b>. Clearing browsing data deletes them. On iPhone, Safari can also clear data for sites you haven't opened for a few weeks unless you add the app to your Home Screen.</p>
+    <p class="muted">${est} ${persisted ? "Storage is marked as persistent." : ""}</p></div>
+    <button class="big primary" id="exp">Download full backup</button>
+    <label class="btn wide">Restore from a backup file<input type="file" accept=".json,application/json" id="imp" hidden></label>
+    <p class="muted">A restore replaces everything currently in the app.</p>`;
+  navigator.storage?.persist?.().catch(() => {});
+  $("#exp").onclick = async () => {
+    const photos = {};
+    const db = { curves: await DB.all("curves"), points: await DB.all("points"), readings: await DB.all("readings") };
+    for (const r of [...db.points, ...db.readings]) {
+      const b = r.photoId && await DB.get("photos", r.photoId);
+      if (b) photos[r.photoId] = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+    }
+    const data = { app: "nitrate-strip-reader", version: 1, exported: new Date().toISOString(), settings: { devTime: settings.devTime, activeCurve: settings.activeCurve }, ...db, photos };
+    shareOrDownload(new Blob([JSON.stringify(data)], { type: "application/json" }), `nitrate_backup_${new Date().toISOString().slice(0, 10)}.json`);
+  };
+  $("#imp").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      if (data.app !== "nitrate-strip-reader") throw new Error("This isn't a Nitrate Strip Reader backup.");
+      if (!await confirmBox("Restore backup?", `Replaces all data with ${data.readings.length} readings and ${data.curves.length} curves from ${data.exported?.slice(0, 10)}.`, "Restore")) return;
+      for (const s of ["curves", "points", "readings", "photos"]) await DB.clear(s);
+      for (const c of data.curves) await DB.put("curves", c);
+      for (const p of data.points) await DB.put("points", p);
+      for (const r of data.readings) await DB.put("readings", r);
+      for (const [k, url] of Object.entries(data.photos || {})) await DB.put("photos", await (await fetch(url)).blob(), k);
+      if (data.settings) { settings.devTime = data.settings.devTime; settings.activeCurve = data.settings.activeCurve; }
+      alert("Backup restored."); nav.home();
+    } catch (err) { alert("Restore failed: " + err.message); }
+  };
+}
+viewBackup.title = "Backup & restore";
+
+function viewHelp(root) {
+  root.innerHTML = `
+    <div class="card"><b>Once: set up</b><ol class="steps">
+      <li><b>Print the card</b> (Reference card → Print). Print at 100% and check the 50 mm ruler. Cut out one card.</li>
+      <li><b>Add to Home Screen</b> so the app opens full-screen and keeps its data. iPhone: Safari → Share → Add to Home Screen. Android: Chrome menu ⋮ → Add to Home screen / Install app.</li>
+      <li><b>Calibrate</b>: Calibration curves → New curve (one per box/lot of strips) → Add standard. Do 0, 5, 10, 20 and 50 mg/L NO3-N, with 2–3 separate strips each if you can.</li></ol></div>
+    <div class="card"><b>Each reading</b><ol class="steps">
+      <li>Dip the strip ~1 s, shake off the excess and tap <b>Start</b>.</li>
+      <li>Lay the strip pads-up in the card's dashed slot while the timer runs.</li>
+      <li>When it beeps, fit the card in the outline and take the photo.</li>
+      <li>Zoom in and tap the black corner squares <b>1 → 2 → 3 → 4</b> (numbers are printed next to them), then the <b>nitrate pad</b>.</li>
+      <li>Check the green boxes sit on the color patches, then tap <b>Analyze</b>.</li>
+      <li>Type the site name and tap <b>Save to log</b>. GPS is added automatically.</li></ol></div>
+    <div class="card"><b>Tips for good numbers</b><ul class="muted">
+      <li>Even, indirect light: open shade or an overcast sky. No direct sun, no shadow across the card.</li>
+      <li>Keep the timing the same every time, and photograph straight away.</li>
+      <li>A high "card fit error" means retake the photo. A high "off-curve" distance means the color doesn't behave like your standards.</li>
+      <li>Recalibrate for each new lot of strips.</li>
+      <li>Download a backup now and then (Backup &amp; restore).</li></ul></div>
+    <p class="muted">Results are mg/L nitrate-N (NO3-N), the unit on Hach strip charts and in the US EPA drinking-water limit (10 mg/L). The nitrate-ion value (×4.427) is shown too.</p>`;
+}
+viewHelp.title = "How to use";
+
+// Exposed for testing in the browser console.
+window.NR = { LAYOUT, rgbToLab, labToRgb, linearToSrgb, srgbToLinear, homography, hMap, hScaleAt, analyzePhoto, buildModel, estimate, fitCorrection, applyCorrection, patchReference, makeZip, readingsCsv };
+
+DB.open().then(() => {
+  nav.stack = [{ view: viewHome, args: [] }];
+  history.replaceState({ i: 0 }, "");
+  nav.render();
+}).catch(e => { $("#app").innerHTML = `<div class="warn">This browser can't store data (${esc(e.message)}). Private browsing mode can block storage.</div>`; });
+</script>
+</body>
+</html>
